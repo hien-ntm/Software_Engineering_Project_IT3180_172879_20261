@@ -664,3 +664,52 @@ aside .quickCourse {
 .applyAll input {
   width: auto;
 }
+
+.removeTarget {
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  margin-bottom: 12px;
+}
+.removeTarget strong {
+  display: block;
+}
+.warnBox {
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, #cf5c51 45%, var(--line));
+  border-radius: 6px;
+  background: color-mix(in srgb, #cf5c51 10%, var(--panel));
+  color: var(--ink);
+  font-size: 14px;
+  margin-bottom: 10px;
+}
+.warnBox svg {
+  color: #cf5c51;
+}
+.dangerBtn {
+  background: #c5483e;
+  color: white;
+}
+.dangerBtn:hover {
+  background: #a83a31;
+  color: white;
+}
+.trashView {
+  gap: 12px;
+}
+.trashBar .muted {
+  margin: 0;
+}
+.trashFilters {
+  gap: 6px;
+}
+.trashItem {
+  padding: 12px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.trashItem small {
+  margin-top: 2px;
+}

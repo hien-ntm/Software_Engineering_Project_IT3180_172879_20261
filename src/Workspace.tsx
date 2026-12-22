@@ -18,6 +18,8 @@ import {
   ArrowDownAZ,
   Link,
   Folder,
+  RotateCcw,
+  AlertTriangle,
   X,
 } from "lucide-react";
 import {
@@ -30,6 +32,10 @@ import {
   toast,
   info,
   byId,
+  chain,
+  commit,
+  labels,
+  matches,
   Row,
 } from "./store";
 import { Modal, Icon } from "./ui";
@@ -737,5 +743,223 @@ export function Files({
         );
       })()}
     </section>
+  );
+}
+
+const TRASH_KINDS = [
+  ["all", "Tất cả"],
+  ["doc", "Tài liệu"],
+  ["folder", "Thư mục"],
+  ["note", "Ghi chú"],
+  ["other", "Khác"],
+] as const;
+
+export function RemoveModal({
+  item,
+  close,
+  onConfirm,
+}: {
+  item: Row;
+  close: () => void;
+  onConfirm: () => void;
+}) {
+  const descendants = rows.filter(
+    (r) => r.id !== item.id && alive(r) && chain(r).includes(item),
+  );
+  const counts = new Map<string, number>();
+  for (const r of descendants) {
+    const label = (labels[r.type] || r.type).toLowerCase();
+    counts.set(label, (counts.get(label) || 0) + 1);
+  }
+  const breakdown = Array.from(counts.entries())
+    .map(([label, n]) => `${n} ${label}`)
+    .join(", ");
+  const locationPath =
+    chain(item)
+      .slice(0, -1)
+      .map((y) => y.title)
+      .join(" / ") || "Thư viện gốc";
+  return (
+    <Modal title="Chuyển vào thùng rác?" close={close}>
+      <div className="removeTarget line">
+        <Icon x={item} />
+        <div className="grow">
+          <strong>{item.title || "Chưa đặt tên"}</strong>
+          <small>
+            {labels[item.type] || item.type} · {locationPath}
+          </small>
+        </div>
+      </div>
+      {descendants.length > 0 && (
+        <div className="warnBox line">
+          <AlertTriangle />
+          <span>
+            Cùng <strong>{descendants.length} mục bên trong</strong> (
+            {breakdown}) cũng sẽ bị ẩn tạm thời.
+          </span>
+        </div>
+      )}
+      <p className="muted">
+        Bạn có thể khôi phục mục này bất cứ lúc nào trong Thùng rác.
+      </p>
+      <div className="line end">
+        <button type="button" onClick={close}>
+          Hủy
+        </button>
+        <button type="button" className="primary dangerBtn" onClick={onConfirm}>
+          Xác nhận
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+export function TrashView({ trash }: { trash: Row[] }) {
+  const [q, setQ] = useState(""),
+    [kind, setKind] = useState("all"),
+    [confirmAll, setConfirmAll] = useState(false);
+  if (!trash.length) return <p className="muted">Thùng rác trống.</p>;
+  const sorted = [...trash].sort(
+    (a, b) => (b.deletedAt || b.updated || 0) - (a.deletedAt || a.updated || 0),
+  );
+  const filtered = sorted.filter((y) => {
+    if (kind === "other") {
+      if (["doc", "folder", "note"].includes(y.type)) return false;
+    } else if (kind !== "all" && y.type !== kind) {
+      return false;
+    }
+    return matches(y, q);
+  });
+  const hiddenChildCount = (y: Row) =>
+    rows.filter((r) => r.id !== y.id && !r.deleted && chain(r).includes(y))
+      .length;
+  function restoreItem(y: Row) {
+    const toRestore = chain(y).filter((z) => z.deleted);
+    const restoredAncestors = toRestore.length - 1;
+    const childCount = hiddenChildCount(y);
+    commit(toRestore.map((z) => ({ ...z, deleted: false, deletedAt: null })));
+    const name = y.title || labels[y.type] || "mục";
+    if (restoredAncestors > 0) {
+      toast(`Đã khôi phục "${name}" (kèm mục cha liên quan)`);
+    } else if (childCount > 0) {
+      toast(`Đã khôi phục "${name}" cùng ${childCount} mục bên trong`);
+    } else {
+      toast(`Đã khôi phục "${name}"`);
+    }
+  }
+  function restoreAll() {
+    commit(trash.map((z) => ({ ...z, deleted: false, deletedAt: null })));
+    setConfirmAll(false);
+    toast(`Đã khôi phục tất cả ${trash.length} mục`);
+  }
+  const hasFilter = Boolean(q.trim()) || kind !== "all";
+  return (
+    <div className="stack trashView">
+      <div className="trashBar line wrap">
+        <span className="muted grow">
+          {trash.length} mục trong thùng rác · dữ liệu vẫn được giữ an toàn cho
+          đến khi khôi phục
+        </span>
+        {trash.length > 1 && (
+          <button
+            type="button"
+            className="outline"
+            onClick={() => setConfirmAll(true)}
+          >
+            <RotateCcw />
+            Khôi phục tất cả
+          </button>
+        )}
+      </div>
+      <div className="searchField line">
+        <input
+          className="fileSearch grow"
+          placeholder="Tìm trong thùng rác…"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+        {q && (
+          <button type="button" title="Xóa từ khóa" onClick={() => setQ("")}>
+            <X />
+          </button>
+        )}
+      </div>
+      <div className="line wrap trashFilters">
+        {TRASH_KINDS.map(([k, label]) => (
+          <button
+            type="button"
+            key={k}
+            className={"chip " + (kind === k ? "active" : "")}
+            onClick={() => setKind(k)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {filtered.map((y) => {
+        const childCount = hiddenChildCount(y);
+        const path =
+          chain(y)
+            .slice(0, -1)
+            .map((z) => z.title)
+            .join(" / ") || "Độc lập";
+        const meta = [
+          labels[y.type] || y.type,
+          path,
+          y.deletedAt
+            ? "Đã xóa " + format(y.deletedAt, "dd/MM/yyyy · HH:mm")
+            : null,
+          childCount ? `+ ${childCount} mục bên trong` : null,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        return (
+          <div key={y.id} className="item trashItem">
+            <Icon x={y} />
+            <div className="grow">
+              <div>{y.title || "Chưa đặt tên"}</div>
+              <small>{meta}</small>
+            </div>
+            <button type="button" onClick={() => restoreItem(y)}>
+              <RotateCcw />
+              Khôi phục
+            </button>
+          </div>
+        );
+      })}
+      {!filtered.length && (
+        <div className="filterEmpty">
+          <p className="muted">Không có mục phù hợp trong thùng rác.</p>
+          {hasFilter && (
+            <button
+              type="button"
+              className="outline"
+              onClick={() => {
+                setQ("");
+                setKind("all");
+              }}
+            >
+              Xóa bộ lọc
+            </button>
+          )}
+        </div>
+      )}
+      {confirmAll && (
+        <Modal title="Khôi phục tất cả?" close={() => setConfirmAll(false)}>
+          <p>
+            Toàn bộ <strong>{trash.length} mục</strong> trong thùng rác sẽ được
+            đưa trở lại vị trí ban đầu.
+          </p>
+          <div className="line end">
+            <button type="button" onClick={() => setConfirmAll(false)}>
+              Hủy
+            </button>
+            <button type="button" className="primary" onClick={restoreAll}>
+              Khôi phục ngay
+            </button>
+          </div>
+        </Modal>
+      )}
+    </div>
   );
 }

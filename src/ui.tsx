@@ -1,0 +1,524 @@
+import { useState, useEffect, useRef } from "react";
+import {
+  X,
+  Plus,
+  Upload,
+  BookOpen,
+  Folder,
+  FileText,
+  NotebookPen,
+  CheckSquare,
+  CalendarDays,
+  Clock,
+  Layers,
+  Link,
+  Check,
+  Search,
+} from "lucide-react";
+import {
+  Row,
+  rows,
+  byId,
+  chain,
+  alive,
+  patch,
+  put,
+  toast,
+  upload,
+  labels,
+  colors,
+  info,
+  today,
+  matches,
+  course,
+} from "./store";
+
+export const week = [
+  "CN",
+  "Thứ 2",
+  "Thứ 3",
+  "Thứ 4",
+  "Thứ 5",
+  "Thứ 6",
+  "Thứ 7",
+];
+const parents = {
+  course: ["semester"],
+  folder: ["course", "folder"],
+  doc: ["course", "folder"],
+  note: ["course", "folder", "doc"],
+  task: ["course"],
+  event: ["course"],
+  schedule: ["course"],
+};
+export function Modal({ title, close, children }) {
+  return (
+    <div
+      className="veil"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+    >
+      <div role="dialog" aria-label={title} className="modal">
+        <div className="line">
+          <h2 className="grow">{title}</h2>
+          <button title="Đóng" onClick={close}>
+            <X />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+export function Icon({ x }) {
+  const I =
+    {
+      semester: Layers,
+      course: BookOpen,
+      folder: Folder,
+      doc: x.mime === "link" ? Link : FileText,
+      note: NotebookPen,
+      task: CheckSquare,
+      event: CalendarDays,
+      schedule: Clock,
+    }[x.type] || FileText;
+  return (
+    <I
+      style={{
+        color:
+          x.color || (x.mime === "application/pdf" ? "#bb5950" : undefined),
+      }}
+    />
+  );
+}
+export function SearchBox({ close, go }) {
+  const [q, set] = useState("");
+  const found = rows.filter(
+    (x) => labels[x.type] && x.type !== "settings" && alive(x) && matches(x, q),
+  );
+  return (
+    <Modal title="Tìm kiếm" close={close}>
+      <div className="field line">
+        <Search />
+        <input
+          autoFocus
+          placeholder="Tên, nội dung, #thẻ, mã môn…"
+          value={q}
+          onChange={(e) => set(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && found.length) go(found[0]);
+          }}
+        />
+      </div>
+      <p>{q ? found.length + " kết quả" : "Gần đây"}</p>
+      {found.slice(0, q ? 200 : 8).map((x) => (
+        <button className="result" key={x.id} onClick={() => go(x)}>
+          <Icon x={x} />
+          <div>
+            {x.title || "Chưa đặt tên"}
+            <small>
+              {[
+                labels[x.type],
+                ...chain(x)
+                  .slice(0, -1)
+                  .map((t) => t.title),
+              ].join(" / ")}
+            </small>
+          </div>
+        </button>
+      ))}
+    </Modal>
+  );
+}
+export function clash(a, b) {
+  return (
+    a.type === "schedule" &&
+    b.type === "schedule" &&
+    a.id !== b.id &&
+    Number(a.day) === Number(b.day) &&
+    a.start < b.end &&
+    a.end > b.start &&
+    a.from <= b.to &&
+    a.to >= b.from
+  );
+}
+export function Form({ init, close, go, remove }) {
+  const t = init.type,
+    existing = !!init.id;
+  const [f, set] = useState<any>({
+    title: "",
+    code: "",
+    color: colors[rows.length % colors.length],
+    tags: [],
+    day: "1",
+    start: "07:00",
+    end: "09:15",
+    from: today(),
+    to: today(new Date(Date.now() + 112 * 86400000)),
+    kind: "Sự kiện",
+    priority: "Trung bình",
+    ...init,
+  });
+  const [file, setFile] = useState<File>(init.file),
+    [busy, lock] = useState(false),
+    [error, fail] = useState("");
+  const change = (k, v) => {
+    set((old) => ({ ...old, [k]: v }));
+    fail("");
+  };
+  const list = rows.filter(alive);
+  const destinations = list.filter(
+    (x) => parents[t]?.includes(x.type) && !chain(x).some((y) => y.id === f.id),
+  );
+  const tags = Array.from(new Set(list.flatMap((x) => x.tags || [])));
+  function choose(file: File) {
+    if (!file) return;
+    setFile(file);
+    change("title", file.name);
+    change("url", "");
+  }
+  function field(label, k, type = "text", required = false, placeholder = "") {
+    return (
+      <label key={k}>
+        {label}
+        <input
+          autoFocus={k === "title"}
+          type={type}
+          required={required}
+          placeholder={placeholder}
+          value={f[k] ?? ""}
+          onChange={(e) => change(k, e.target.value)}
+        />
+      </label>
+    );
+  }
+  async function submit(e) {
+    e.preventDefault();
+    if (busy) return;
+    const keys = {
+      semester: [],
+      course: ["code", "color"],
+      folder: [],
+      doc: ["url"],
+      note: [],
+      task: ["priority", "due", "desc", "related"],
+      event: ["kind", "due", "desc"],
+      schedule: ["day", "room", "teacher", "start", "end", "from", "to"],
+      settings: ["daily", "weekly"],
+    }[t];
+    const data: any = {
+      type: t,
+      title: f.title.trim(),
+      ...Object.fromEntries(keys.map((k) => [k, f[k]])),
+    };
+    if (existing) data.id = f.id;
+    if (parents[t]) data.parent = f.parent || "";
+    if (["doc", "note"].includes(t))
+      data.tags = [
+        ...new Set(
+          f.tags.map((s) => s.trim().replace(/^#/, "")).filter(Boolean),
+        ),
+      ];
+    if (t === "schedule") {
+      data.title = byId(f.parent)?.title || "Lịch học";
+      if (f.end <= f.start || f.to < f.from)
+        return fail("Kiểm tra lại khoảng ngày và giờ học.");
+      if (list.some((x) => clash(data, x)))
+        return fail("Trùng giờ với một lịch học khác. Hãy chọn giờ khác.");
+    }
+    if (t === "settings") data.id = "settings";
+    lock(true);
+    try {
+      if (t === "doc" && !existing) {
+        if (file) {
+          Object.assign(data, await upload(file), { filename: file.name });
+          data.title ||= file.name;
+        } else if (f.url) {
+          Object.assign(data, info(f.url));
+          data.title ||= new URL(f.url).hostname;
+        } else throw Error("Hãy chọn tệp hoặc dán liên kết.");
+      }
+      if (!data.title && !["settings", "note"].includes(t))
+        throw Error("Vui lòng nhập tên.");
+      if (t === "course" && data.parent === "new-semester") {
+        if (!f.term?.trim()) throw Error("Nhập tên học kỳ.");
+        data.parent = put({ type: "semester", title: f.term.trim() }).id;
+      }
+      const saved = put(data);
+      close();
+      if (
+        !existing &&
+        ["semester", "folder", "course", "doc", "note"].includes(t)
+      )
+        go(saved);
+      else toast("Đã cập nhật " + labels[t].toLowerCase());
+    } catch (err) {
+      fail(err.message);
+      lock(false);
+    }
+  }
+  return (
+    <Modal
+      title={
+        t === "settings"
+          ? "Mục tiêu học tập"
+          : (existing ? "Chỉnh sửa " : "Thêm ") + labels[t].toLowerCase()
+      }
+      close={() => !busy && close()}
+    >
+      <form onSubmit={submit}>
+        {t === "doc" && !existing && (
+          <>
+            <label
+              className="drop"
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                choose(e.dataTransfer.files[0]);
+              }}
+            >
+              <Upload />
+              {file?.name || "Kéo tệp vào đây hoặc chọn từ máy"}
+              <small>Tối đa 150 MB · lưu bản sao cục bộ</small>
+              <input
+                type="file"
+                hidden
+                onChange={(e) => choose(e.target.files[0])}
+              />
+            </label>
+            <input
+              type="url"
+              placeholder="Hoặc dán liên kết PDF, Slides, YouTube…"
+              value={f.url || ""}
+              onChange={(e) => {
+                setFile(null);
+                change("url", e.target.value);
+              }}
+            />
+          </>
+        )}
+        {!["schedule", "settings"].includes(t) &&
+          field(
+            t === "course" ? "Tên học phần" : t === "note" ? "Tiêu đề" : "Tên",
+            "title",
+            "text",
+            !["doc", "note"].includes(t),
+          )}
+        {parents[t] && (
+          <label>
+            {t === "course"
+              ? "Học kỳ"
+              : ["task", "event", "schedule"].includes(t)
+                ? "Học phần"
+                : "Vị trí lưu"}
+            <select
+              required={t === "schedule"}
+              value={f.parent || ""}
+              onChange={(e) => change("parent", e.target.value)}
+            >
+              <option value="">
+                {t === "course"
+                  ? "Không bắt buộc"
+                  : t === "schedule"
+                    ? "Chọn học phần"
+                    : "Độc lập"}
+              </option>
+              {destinations.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {chain(x)
+                    .map((y) => y.title)
+                    .join(" / ")}
+                </option>
+              ))}
+              {t === "course" && (
+                <option value="new-semester">＋ Tạo học kỳ mới</option>
+              )}
+            </select>
+          </label>
+        )}
+        {t === "course" &&
+          f.parent === "new-semester" &&
+          field("Tên học kỳ", "term", "text", true)}
+        {t === "schedule" && !destinations.length && (
+          <p>Hãy tạo học phần ở trang Học phần trước.</p>
+        )}
+        {t === "course" && (
+          <>
+            <div className="line">
+              Màu{" "}
+              {colors.map((c) => (
+                <button
+                  type="button"
+                  key={c}
+                  aria-label={c}
+                  className={c === f.color ? "chosen" : ""}
+                  style={{ background: c, width: 32, height: 30 }}
+                  onClick={() => change("color", c)}
+                >
+                  {c === f.color && <Check />}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        {["note", "doc"].includes(t) && (
+          <>
+            <label>
+              Thẻ, cách nhau bằng dấu phẩy
+              <input
+                placeholder="ôn thi, chương 1"
+                value={f.tags.join(",")}
+                onChange={(e) => change("tags", e.target.value.split(","))}
+              />
+            </label>
+            <div className="line wrap">
+              {tags
+                .filter((x) => !f.tags.includes(x))
+                .map((x) => (
+                  <button
+                    key={x}
+                    type="button"
+                    onClick={() =>
+                      change("tags", [...f.tags.filter(Boolean), x])
+                    }
+                  >
+                    #{x}
+                  </button>
+                ))}
+            </div>
+          </>
+        )}
+        {t === "task" && (
+          <>
+            <label>
+              Ưu tiên
+              <select
+                value={f.priority}
+                onChange={(e) => change("priority", e.target.value)}
+              >
+                {["Cao", "Trung bình", "Thấp"].map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Tài liệu hoặc ghi chú
+              <select
+                value={f.related || ""}
+                onChange={(e) => change("related", e.target.value)}
+              >
+                <option value="">Không liên kết</option>
+                {list
+                  .filter((x) => ["note", "doc"].includes(x.type))
+                  .map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.title}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          </>
+        )}
+        {t === "event" && (
+          <label>
+            Loại
+            <select
+              value={f.kind}
+              onChange={(e) => change("kind", e.target.value)}
+            >
+              <option>Sự kiện</option>
+              <option>Lịch thi</option>
+            </select>
+          </label>
+        )}
+        {["task", "event"].includes(t) && (
+          <>
+            {field(
+              t === "task" ? "Hạn hoàn thành" : "Thời gian",
+              "due",
+              "datetime-local",
+              t === "event",
+            )}
+            {field("Mô tả", "desc")}
+          </>
+        )}
+        {t === "schedule" && (
+          <>
+            <label>
+              Lặp hằng tuần
+              <select
+                value={f.day}
+                onChange={(e) => change("day", e.target.value)}
+              >
+                {week.map((v, i) => (
+                  <option value={i} key={i}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="pair">
+              {field("Bắt đầu", "start", "time", true)}
+              {field("Kết thúc", "end", "time", true)}
+            </div>
+            <div className="pair">
+              {field("Từ ngày", "from", "date", true)}
+              {field("Đến ngày", "to", "date", true)}
+            </div>
+            {field("Phòng học", "room")}
+            {field("Giảng viên", "teacher")}
+          </>
+        )}
+        {t === "settings" && (
+          <>
+            {["daily", "weekly"].map((k, i) => (
+              <label key={k}>
+                {i ? "Mục tiêu tuần (giờ)" : "Mục tiêu ngày (giờ)"}
+                <input
+                  type="number"
+                  required
+                  min=".25"
+                  max={i ? 168 : 24}
+                  step=".25"
+                  value={f[k] ?? (i ? 15 : 3)}
+                  onChange={(e) => change(k, +e.target.value || "")}
+                />
+              </label>
+            ))}
+          </>
+        )}
+        {t === "course" && (
+          <details>
+            <summary>Thông tin bổ sung</summary>
+            {field("Mã học phần", "code")}
+          </details>
+        )}
+        {error && <p className="danger">{error}</p>}
+        <div className="line end">
+          {existing && t !== "settings" && (
+            <button
+              type="button"
+              className="danger"
+              onClick={() => remove(init)}
+            >
+              Thùng rác
+            </button>
+          )}
+          <button type="button" disabled={busy} onClick={close}>
+            Hủy
+          </button>
+          <button className="primary" disabled={busy}>
+            {busy
+              ? "Đang lưu…"
+              : existing || t === "settings"
+                ? "Lưu"
+                : t === "course"
+                  ? "Tạo học phần"
+                  : "Tạo mới"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

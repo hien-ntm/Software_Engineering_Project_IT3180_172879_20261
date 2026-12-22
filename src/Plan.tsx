@@ -4,6 +4,7 @@ import {
   Play,
   Pause,
   Square,
+  RotateCcw,
   ChevronLeft,
   ChevronRight,
   Plus,
@@ -24,6 +25,7 @@ import {
   YAxis,
   ResponsiveContainer,
   Tooltip,
+  ReferenceLine,
 } from "recharts";
 import {
   rows,
@@ -57,9 +59,16 @@ const clock = (n) =>
   pad(n % 60);
 export function Focus({ current }) {
   const [open, show] = useState(false),
-    [t, set] = useState(
-      () => JSON.parse(localStorage.getItem("timer3") || "null") || fresh,
-    );
+    [t, set] = useState(() => {
+      try {
+        const saved = JSON.parse(localStorage.getItem("timer3") || "null");
+        return saved && typeof saved === "object"
+          ? { ...fresh, ...saved }
+          : fresh;
+      } catch {
+        return fresh;
+      }
+    });
   const [now, tick] = useState(Date.now);
   const audio = useRef<AudioContext>(null),
     ref = useRef<HTMLDivElement>(null);
@@ -112,6 +121,15 @@ export function Focus({ current }) {
         osc.stop(ctx.currentTime + 0.45);
       }
     }
+  }
+  function reset() {
+    update({
+      since: 0,
+      elapsed: 0,
+      rest: false,
+      seconds: t.mode === "Pomodoro" ? 1500 : t.seconds,
+    });
+    toast("Đã đặt lại đồng hồ");
   }
   useEffect(() => {
     const id = setInterval(() => tick(Date.now()), 300);
@@ -239,7 +257,7 @@ export function Focus({ current }) {
                 ))}
             </select>
           </label>
-          <div className="line">
+          <div className="line wrap">
             <button
               className="primary"
               disabled={!up && !t.seconds}
@@ -258,11 +276,19 @@ export function Focus({ current }) {
                     : "Bắt đầu"}
             </button>
             {!!active && (
-              <button onClick={() => finish()}>
+              <button type="button" onClick={() => finish()}>
                 <Square />
                 Kết thúc
               </button>
             )}
+            <button
+              type="button"
+              disabled={!active && !t.rest}
+              onClick={reset}
+            >
+              <RotateCcw />
+              Đặt lại
+            </button>
           </div>
         </div>
       )}
@@ -457,6 +483,7 @@ export function Stats({ list, go, edit, short = false }) {
       };
     });
   const seconds = total(sessions.filter((x) => x.day >= today(start)));
+  const dailyMinutes = Math.round((settings?.daily || 3) * 60);
   return (
     <>
       {!short && (
@@ -473,10 +500,31 @@ export function Stats({ list, go, edit, short = false }) {
           <Progress a={seconds} b={(settings?.weekly || 15) * 3600} />
           <div style={{ height: 240, marginTop: 20 }}>
             <ResponsiveContainer>
-              <BarChart data={data}>
+              <BarChart
+                data={data}
+                margin={{ top: 20, right: 12, left: 0, bottom: 0 }}
+              >
                 <XAxis dataKey="name" />
-                <YAxis width={40} />
+                <YAxis
+                  width={45}
+                  domain={[
+                    0,
+                    (dataMax: number) =>
+                      Math.ceil(Math.max(dataMax, dailyMinutes) * 1.15),
+                  ]}
+                />
                 <Tooltip />
+                <ReferenceLine
+                  y={dailyMinutes}
+                  stroke="#d97757"
+                  strokeDasharray="5 5"
+                  label={{
+                    value: `Mục tiêu: ${dailyMinutes}p/ngày`,
+                    position: "insideTopRight",
+                    fill: "#d97757",
+                    fontSize: 12,
+                  }}
+                />
                 <Bar dataKey="phút" fill="#8baea8" maxBarSize={56} />
               </BarChart>
             </ResponsiveContainer>

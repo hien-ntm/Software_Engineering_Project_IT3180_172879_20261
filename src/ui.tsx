@@ -33,6 +33,7 @@ import {
   norm,
   course,
 } from "./store";
+import { findDuplicateDoc, makeUniqueFileName } from "./Workspace";
 
 export const week = [
   "CN",
@@ -277,7 +278,10 @@ export function Form({ init, close, go, remove }) {
   });
   const [file, setFile] = useState<File>(init.file),
     [busy, lock] = useState(false),
-    [error, fail] = useState("");
+    [error, fail] = useState(""),
+    [duplicateMode, setDuplicateMode] = useState<"rename" | "replace">(
+      "rename",
+    );
   const change = (k, v) => {
     set((old) => ({ ...old, [k]: v }));
     fail("");
@@ -287,6 +291,17 @@ export function Form({ init, close, go, remove }) {
     (x) => parents[t]?.includes(x.type) && !chain(x).some((y) => y.id === f.id),
   );
   const tags = Array.from(new Set(list.flatMap((x) => x.tags || [])));
+  const candidateName = (f.title || file?.name || "").trim();
+  const duplicate =
+    t === "doc" && !existing && candidateName
+      ? findDuplicateDoc(candidateName, f.parent || "", list)
+      : undefined;
+  const suggestedName = duplicate
+    ? makeUniqueFileName(candidateName, f.parent || "", list)
+    : "";
+  useEffect(() => {
+    setDuplicateMode("rename");
+  }, [duplicate?.id]);
   function choose(file: File) {
     if (!file) return;
     setFile(file);
@@ -353,6 +368,33 @@ export function Form({ init, close, go, remove }) {
           Object.assign(data, info(f.url));
           data.title ||= new URL(f.url).hostname;
         } else throw Error("Hãy chọn tệp hoặc dán liên kết.");
+        if (duplicate) {
+          if (duplicateMode === "replace") {
+            const mergedTags = Array.from(
+              new Set([...(duplicate.tags || []), ...(data.tags || [])]),
+            );
+            const saved = patch(duplicate, {
+              url: data.url,
+              mime: data.mime,
+              embed: data.embed,
+              ...(file ? { filename: file.name } : {}),
+              page: 1,
+              offset: 0,
+              tags: mergedTags,
+            });
+            close();
+            toast("Đã thay thế tài liệu và giữ nguyên ghi chú");
+            go(saved);
+            return;
+          }
+          const uniqueName = makeUniqueFileName(
+            data.title || file?.name || "",
+            data.parent || "",
+            list,
+          );
+          data.title = uniqueName;
+          if (file) data.filename = uniqueName;
+        }
       }
       if (!data.title && !["settings", "note"].includes(t))
         throw Error("Vui lòng nhập tên.");
@@ -420,6 +462,30 @@ export function Form({ init, close, go, remove }) {
             "text",
             !["doc", "note"].includes(t),
           )}
+        {duplicate && (
+          <div className="dupNotice stack">
+            <small>
+              Đã có tài liệu <strong>&ldquo;{duplicate.title}&rdquo;</strong>{" "}
+              tại vị trí này.
+            </small>
+            <label>
+              Cách xử lý trùng tên
+              <select
+                value={duplicateMode}
+                onChange={(e) =>
+                  setDuplicateMode(e.target.value as "rename" | "replace")
+                }
+              >
+                <option value="rename">
+                  Đổi tên tự động thành &ldquo;{suggestedName}&rdquo;
+                </option>
+                <option value="replace">
+                  Thay thế tệp hiện có (giữ nguyên ghi chú liên kết)
+                </option>
+              </select>
+            </label>
+          </div>
+        )}
         {parents[t] && (
           <label>
             {t === "course"

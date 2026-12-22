@@ -636,3 +636,31 @@ aside .quickCourse {
   background: var(--selected);
   color: var(--ink);
 }
+
+.dupNotice,
+.dupCard {
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, #d4a13c 55%, var(--line));
+  border-radius: 6px;
+  background: color-mix(in srgb, #f2d085 16%, var(--panel));
+}
+.dupNotice strong,
+.dupCard strong {
+  color: var(--ink);
+}
+.dupHint {
+  color: var(--muted);
+  margin: 8px 0 12px;
+}
+.applyAll {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.applyAll input {
+  width: auto;
+}

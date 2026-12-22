@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from "react";
+import { format } from "date-fns";
 import {
   Columns2,
   ArrowLeftRight,
@@ -29,6 +30,7 @@ import {
   toast,
   info,
   byId,
+  Row,
 } from "./store";
 import { Modal, Icon } from "./ui";
 
@@ -168,6 +170,46 @@ const KIND_FILTERS = [
   ["other", "Tệp khác"],
 ] as const;
 
+export function splitFileName(name: string): { base: string; ext: string } {
+  const trimmed = name.trim();
+  const lastDot = trimmed.lastIndexOf(".");
+  if (lastDot > 0) {
+    return { base: trimmed.slice(0, lastDot), ext: trimmed.slice(lastDot) };
+  }
+  return { base: trimmed, ext: "" };
+}
+
+export function findDuplicateDoc(
+  name: string,
+  parentId: string,
+  list: Row[],
+): Row | undefined {
+  const target = name.trim().toLowerCase();
+  if (!target) return undefined;
+  return list.find(
+    (r) =>
+      r.type === "doc" &&
+      !r.deleted &&
+      alive(r) &&
+      (r.parent || "") === (parentId || "") &&
+      ((r.title || "").trim().toLowerCase() === target ||
+        (r.filename || "").trim().toLowerCase() === target),
+  );
+}
+
+export function makeUniqueFileName(
+  name: string,
+  parentId: string,
+  list: Row[],
+): string {
+  const trimmed = name.trim();
+  if (!findDuplicateDoc(trimmed, parentId, list)) return trimmed;
+  const { base, ext } = splitFileName(trimmed);
+  let i = 1;
+  while (findDuplicateDoc(`${base} (${i})${ext}`, parentId, list)) i++;
+  return `${base} (${i})${ext}`;
+}
+
 export function Files({
   x,
   notes,
@@ -189,8 +231,13 @@ export function Files({
     [showFilters, setShowFilters] = useState(false),
     [kindFilter, setKindFilter] = useState("all"),
     [stateFilter, setStateFilter] = useState(""),
-    [tagFilter, setTagFilter] = useState("");
+    [tagFilter, setTagFilter] = useState(""),
+    [conflicts, setConflicts] = useState<Array<{ file: File; existing: Row }>>(
+      [],
+    ),
+    [applyAll, setApplyAll] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+  const batchRef = useRef({ added: 0, replaced: 0, skipped: 0 });
   useEffect(() => {
     setKindFilter("all");
     setStateFilter("");
@@ -238,16 +285,44 @@ export function Files({
     setStateFilter("");
     setTagFilter("");
   }
+  function finishBatch() {
+    const { added, replaced, skipped } = batchRef.current;
+    batchRef.current = { added: 0, replaced: 0, skipped: 0 };
+    setApplyAll(false);
+    if (added + replaced > 0) query("");
+    const parts = [
+      added ? `thêm ${added}` : "",
+      replaced ? `thay thế ${replaced}` : "",
+      skipped ? `bỏ qua ${skipped}` : "",
+    ].filter(Boolean);
+    if (!parts.length) return;
+    if (added && !replaced && !skipped) {
+      toast("Đã đổi tên và thêm " + added + " tài liệu");
+    } else if (replaced && !added && !skipped) {
+      toast("Đã thay thế " + replaced + " tài liệu");
+    } else if (skipped && !added && !replaced) {
+      toast("Đã bỏ qua " + skipped + " tệp trùng tên");
+    } else {
+      toast("Đã xử lý: " + parts.join(", "));
+    }
+  }
   async function add(files: File[]) {
     if (!files.length || busy) return;
+    const parentId = x?.id || "";
     setBusy(true);
     let added = 0;
+    const queuedConflicts: Array<{ file: File; existing: Row }> = [];
     for (const file of files) {
+      const existing = findDuplicateDoc(file.name, parentId, rows);
+      if (existing) {
+        queuedConflicts.push({ file, existing });
+        continue;
+      }
       try {
         const meta = await upload(file);
         put({
           type: "doc",
-          parent: x?.id || "",
+          parent: parentId,
           filename: file.name,
           title: file.name,
           ...meta,
@@ -258,10 +333,60 @@ export function Files({
       }
     }
     setBusy(false);
-    if (added) {
+    if (queuedConflicts.length) {
+      batchRef.current = { added, replaced: 0, skipped: 0 };
+      setApplyAll(false);
+      setConflicts(queuedConflicts);
+    } else if (added) {
       query("");
       if (added === files.length) toast("Đã thêm " + added + " tài liệu");
     }
+  }
+  async function resolveConflict(action: "rename" | "replace" | "skip") {
+    if (!conflicts.length || busy) return;
+    const parentId = x?.id || "";
+    const targets = applyAll ? conflicts : [conflicts[0]];
+    const remaining = applyAll ? [] : conflicts.slice(1);
+    setBusy(true);
+    for (const item of targets) {
+      const existing = findDuplicateDoc(item.file.name, parentId, rows);
+      try {
+        if (action === "skip") {
+          batchRef.current.skipped++;
+        } else if (action === "replace" && existing) {
+          const meta = await upload(item.file);
+          patch(existing, {
+            ...meta,
+            filename: item.file.name,
+            page: 1,
+            offset: 0,
+          });
+          batchRef.current.replaced++;
+        } else {
+          const uniqueName = makeUniqueFileName(item.file.name, parentId, rows);
+          const meta = await upload(item.file);
+          put({
+            type: "doc",
+            parent: parentId,
+            filename: uniqueName,
+            title: uniqueName,
+            ...meta,
+          });
+          batchRef.current.added++;
+        }
+      } catch (err) {
+        toast(err.message);
+      }
+    }
+    setBusy(false);
+    setConflicts(remaining);
+    if (!remaining.length) finishBatch();
+  }
+  function closeConflicts() {
+    if (busy) return;
+    batchRef.current.skipped += conflicts.length;
+    setConflicts([]);
+    finishBatch();
   }
   function paste(text) {
     try {
@@ -535,6 +660,82 @@ export function Files({
           </button>
         </Modal>
       )}
+      {conflicts.length > 0 && (() => {
+        const current = conflicts[0];
+        const parentId = x?.id || "";
+        const liveExisting =
+          findDuplicateDoc(current.file.name, parentId, rows) ||
+          current.existing;
+        const suggestedName = makeUniqueFileName(
+          current.file.name,
+          parentId,
+          rows,
+        );
+        return (
+          <Modal title="Tệp trùng tên" close={closeConflicts}>
+            {conflicts.length > 1 && (
+              <small className="muted">
+                Còn {conflicts.length} tệp trùng tên trong danh sách tải lên.
+              </small>
+            )}
+            <div className="dupCard stack">
+              <p>
+                Tệp <strong>{current.file.name}</strong> đã tồn tại tại vị trí
+                này.
+              </p>
+              <small>
+                Tệp hiện có: {liveExisting.title}
+                {liveExisting.updated
+                  ? " · cập nhật " +
+                    format(liveExisting.updated, "dd/MM/yyyy · HH:mm")
+                  : ""}
+              </small>
+              <small>
+                Tên gợi ý nếu giữ cả hai: <strong>{suggestedName}</strong>
+              </small>
+            </div>
+            <small className="dupHint">
+              Chọn &ldquo;Thay thế tệp cũ&rdquo; sẽ giữ nguyên ghi chú liên
+              kết, thẻ và trạng thái học hiện có.
+            </small>
+            {conflicts.length > 1 && (
+              <label className="applyAll line">
+                <input
+                  type="checkbox"
+                  checked={applyAll}
+                  onChange={(e) => setApplyAll(e.target.checked)}
+                />
+                Áp dụng cho tất cả tệp trùng còn lại
+              </label>
+            )}
+            <div className="line end wrap">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => resolveConflict("skip")}
+              >
+                Bỏ qua
+              </button>
+              <button
+                type="button"
+                className="outline"
+                disabled={busy}
+                onClick={() => resolveConflict("replace")}
+              >
+                Thay thế tệp cũ
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={busy}
+                onClick={() => resolveConflict("rename")}
+              >
+                {busy ? "Đang tải…" : "Đổi tên tự động"}
+              </button>
+            </div>
+          </Modal>
+        );
+      })()}
     </section>
   );
 }

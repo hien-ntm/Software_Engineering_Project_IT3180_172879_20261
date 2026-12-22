@@ -163,6 +163,63 @@ export async function demo(db, dir) {
   });
   add("session1", "session", "Pomodoro", "db", { day: day(), seconds: 1500 });
   add("session2", "session", "Bấm giờ", "se", { day: day(), seconds: 2400 });
+  add("checklist", "note", "Danh sách kiểm tra trước bảo vệ", "se", {
+    tags: ["bảo vệ", "demo"],
+    last: Date.now() - 20000,
+    body: {
+      type: "doc",
+      content: [
+        {
+          type: "heading",
+          attrs: { level: 2 },
+          content: [{ type: "text", text: "Kiểm tra nhanh" }],
+        },
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: "1. Mở tài liệu ER.pdf và thử ghim trang sang ghi chú.",
+            },
+          ],
+        },
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: "2. Tìm kiếm không dấu bằng Ctrl+K (ví dụ: co so du lieu).",
+            },
+          ],
+        },
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: "3. Xem thời khóa biểu, công việc đến hạn và biểu đồ thống kê.",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  add("class2", "schedule", "Nhập môn CNPM", "se", {
+    day: String((new Date().getDay() + 2) % 7),
+    start: "09:20",
+    end: "11:45",
+    from: day(),
+    to: day(84),
+    room: "D9 · 301",
+  });
+  add("session3", "session", "Pomodoro", "db", {
+    day: day(-1),
+    seconds: 3000,
+  });
+  add("session4", "session", "Ôn tập", "se", {
+    day: day(-2),
+    seconds: 1800,
+  });
   db.transaction(() => {
     db.prepare("INSERT INTO assets VALUES(?,?,?)").run(
       asset,

@@ -1,4 +1,11 @@
-import { Layout, Theme, DocOptions, Files } from "./Workspace";
+import {
+  Layout,
+  Theme,
+  DocOptions,
+  Files,
+  TrashView,
+  RemoveModal,
+} from "./Workspace";
 import { ArrowLeft } from "lucide-react";
 import "./workspace.css";
 import { useState, useEffect, lazy, Suspense } from "react";
@@ -22,7 +29,6 @@ import {
   BookOpen,
   Ellipsis,
   Check,
-  RotateCcw,
   Clock,
   FolderPlus,
   Upload,
@@ -358,16 +364,28 @@ function App() {
       {!list.some((y) => ["course", "note", "doc"].includes(y.type)) && (
         <div className="intro">
           <BookOpen />
-          <h2>Bắt đầu với môn học đầu tiên</h2>
+          <h2>Chưa có học phần nào</h2>
           <p>
-            Thêm tài liệu, ghi chú cạnh từng trang PDF và theo dõi việc cần làm.
+            Tạo học phần đầu tiên để quản lý tài liệu PDF, ghi chú song song và
+            lịch học tập trong một nơi.
           </p>
-          <button className="primary" onClick={() => newItem("course")}>
-            Thêm học phần
-          </button>
-          <button onClick={() => newItem("doc")}>Mở tài liệu</button>
+          <div className="line wrap">
+            <button className="primary" onClick={() => newItem("course")}>
+              <Plus />
+              Thêm học phần đầu tiên
+            </button>
+            <button onClick={() => newItem("doc")}>
+              <Upload />
+              Mở tài liệu
+            </button>
+            <button onClick={() => newItem("task")}>
+              <CheckSquare />
+              Thêm công việc
+            </button>
+          </div>
         </div>
       )}
+
       {!!recent.length && (
         <>
           <h2>Tiếp tục học</h2>
@@ -485,7 +503,27 @@ function App() {
               <span className="grow">Học phần</span>
               <span>Học kỳ</span>
             </div>
-            {cards(root ? courses : courses.filter((c) => c.parent === x.id))}
+            {!(root ? courses : courses.filter((c) => c.parent === x.id))
+              .length && (
+              <div className="intro">
+                <BookOpen />
+                <h2>
+                  {root
+                    ? "Chưa có học phần nào"
+                    : "Học kỳ này chưa có học phần"}
+                </h2>
+                <p>
+                  {root
+                    ? "Thêm học phần để sắp xếp tài liệu, ghi chú và thời khóa biểu theo từng môn."
+                    : "Tạo học phần mới hoặc chuyển học phần hiện có vào học kỳ này."}
+                </p>
+                <button className="primary" onClick={() => newItem("course")}>
+                  <Plus />
+                  Thêm học phần
+                </button>
+              </div>
+            )}
+
             {!courses.length && empty("Thêm học phần để bắt đầu.")}
             {root && (
               <details className="independent">
@@ -744,29 +782,7 @@ function App() {
               ) : page === "stats" ? (
                 <Stats list={list} go={go} edit={edit} />
               ) : page === "trash" ? (
-                trash.length ? (
-                  trash.map((y) => (
-                    <div key={y.id} className="item">
-                      <Icon x={y} />
-                      <span className="grow">{y.title}</span>
-                      <button
-                        onClick={() => {
-                          commit(
-                            chain(y)
-                              .filter((z) => z.deleted)
-                              .map((z) => ({ ...z, deleted: false })),
-                          );
-                          toast("Đã khôi phục");
-                        }}
-                      >
-                        <RotateCcw />
-                        Khôi phục
-                      </button>
-                    </div>
-                  ))
-                ) : (
-                  empty("Thùng rác trống.")
-                )
+                <TrashView trash={trash} />
               ) : (
                 library()
               )}
@@ -815,25 +831,24 @@ function App() {
         </Modal>
       )}
       {del && (
-        <Modal title="Chuyển vào thùng rác?" close={close}>
-          <p>
-            {del.title} và các mục bên trong sẽ được ẩn. Bạn có thể khôi phục
-            sau.
-          </p>
-          <div className="line end">
-            <button onClick={close}>Hủy</button>
-            <button
-              className="primary"
-              onClick={() => {
-                patch(del, { deleted: true });
-                if (chain(x).includes(del)) go("library");
-                close();
-              }}
-            >
-              Xác nhận
-            </button>
-          </div>
-        </Modal>
+        <RemoveModal
+          item={del}
+          close={close}
+          onConfirm={() => {
+            const parent = del.parent;
+            patch(del, { deleted: true, deletedAt: Date.now() });
+            toast(
+              `Đã chuyển "${del.title || labels[del.type]}" vào thùng rác`,
+            );
+            if (chain(x).includes(del))
+              go(
+                parent && byId(parent) && alive(byId(parent))
+                  ? parent
+                  : "library",
+              );
+            close();
+          }}
+        />
       )}
       {message && (
         <div role="status" className="toast">

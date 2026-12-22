@@ -354,8 +354,11 @@ export function Form({ init, close, go, remove }) {
       data.title = byId(f.parent)?.title || "Lịch học";
       if (f.end <= f.start || f.to < f.from)
         return fail("Kiểm tra lại khoảng ngày và giờ học.");
-      if (list.some((x) => clash(data, x)))
-        return fail("Trùng giờ với một lịch học khác. Hãy chọn giờ khác.");
+      const conflicts = list.filter((x) => clash(data, x));
+      if (conflicts.length)
+        return fail(
+          `Trùng giờ với lịch học đã có: ${formatClash(conflicts)}. Hãy chọn giờ khác.`,
+        );
     }
     if (t === "settings") data.id = "settings";
     lock(true);
@@ -702,4 +705,14 @@ export function Form({ init, close, go, remove }) {
       </form>
     </Modal>
   );
+}
+function formatClash(conflicts: Row[]) {
+  const vnDate = (s: string) => s.split("-").reverse().join("/");
+  return conflicts
+    .map((x) => {
+      const name = byId(x.parent)?.title || x.title || "Lịch học";
+      const room = x.room ? ` · Phòng ${x.room}` : "";
+      return `${name} (${week[Number(x.day)]}, ${x.start}–${x.end}${room}, ${vnDate(x.from)}–${vnDate(x.to)})`;
+    })
+    .join("; ");
 }

@@ -115,10 +115,41 @@ try {
   await wait(400);
   assert.equal(await l('[aria-label="Trang PDF"]').inputValue(), "2");
   const scroll = await paper.evaluate((el) => el.scrollTop);
+  const pageNumber = p.getByLabel("Trang PDF", { exact: true });
+  await pageNumber.focus();
+  await pageNumber.blur();
+  assert.equal(await paper.evaluate((el) => el.scrollTop), scroll);
+  await pageNumber.fill("12");
+  await pageNumber.press("Escape");
+  assert.equal(await pageNumber.inputValue(), "2");
+  assert.equal(await paper.evaluate((el) => el.scrollTop), scroll);
   await saved();
   await p.reload();
   await canvas.waitFor();
   assert(Math.abs((await paper.evaluate((el) => el.scrollTop)) - scroll) < 4);
+  // A zoomed-out page can be shorter than the reading pane.
+  const goToPage = async (n) => {
+    await pageNumber.fill(String(n));
+    await pageNumber.press("Enter");
+  };
+  for (let i = 0; i < 5; i++) await title("Thu nhỏ");
+  await goToPage(26);
+  assert.equal(await pageNumber.inputValue(), "2");
+  await goToPage(25);
+  await l('[data-page="25"] canvas').waitFor();
+  assert.equal(await p.getByTitle("Vừa chiều rộng").innerText(), "50%");
+  assert.equal(await pageNumber.inputValue(), "25");
+  assert(await p.getByTitle("Trang sau", { exact: true }).isDisabled());
+  await saved();
+  await p.reload();
+  await l('[data-page="25"] canvas').waitFor();
+  assert.equal(await pageNumber.inputValue(), "25");
+  await title("Trang trước");
+  assert.equal(await pageNumber.inputValue(), "24");
+  await title("Vừa chiều rộng");
+  await goToPage(2);
+  console.log("PASS last PDF page at 50% zoom, reload and back navigation");
+
   await title("Phóng to");
   await wait(250);
   console.log("PASS hierarchy, upload and PDF rendering");
@@ -149,7 +180,7 @@ try {
   lines[2] += "Trang 2";
   await title("Trang sau");
   await saved();
-  const doc = () => l('input[aria-label="Trang PDF"]');
+  const doc = () => pageNumber;
   await p.reload();
   await canvas.waitFor();
   assert.equal(await doc().inputValue(), "3");
@@ -294,6 +325,17 @@ try {
   await wait(500);
   const sheet = l('.pdfPage[data-page="2"] canvas');
   const box = await sheet.boundingBox();
+  const beforeCancel = await ed.innerHTML();
+  await title("Chụp vùng PDF");
+  await p.mouse.move(box.x + 15, box.y + 30);
+  await p.mouse.down();
+  await p.mouse.move(box.x + 185, box.y + 125, { steps: 4 });
+  await key("Escape");
+  await p.mouse.up();
+  await l(".paper:not(.cropping)").waitFor();
+  assert.equal(await ed.innerHTML(), beforeCancel);
+  console.log("PASS cancel PDF crop without altering quote or source link");
+
   await title("Chụp vùng PDF");
   await p.mouse.move(box.x + 15, box.y + 30);
   await p.mouse.down();
@@ -411,8 +453,10 @@ try {
   await p.keyboard.insertText(" Việt");
   assert.equal(await ed.textContent(), "Tiếng Việt");
   await key("Enter");
-  await p.keyboard.type("- [ ] ");
+  await title("Checklist");
   await p.keyboard.insertText("Nộp bài");
+  const check = ed.getByRole("checkbox");
+  await check.check();
   await saved();
   await p.context().setOffline(true);
   await nt.fill("Đổi tên khi mất mạng");
@@ -424,7 +468,9 @@ try {
   await p.reload();
   await ed.waitFor();
   assert.equal(await nt.inputValue(), "Đổi tên khi mất mạng");
-  assert((await ed.textContent()).startsWith("Tiếng Việt"));
+  assert.equal(await ed.locator("p").first().textContent(), "Tiếng Việt");
+  assert.equal(await ed.locator("li p").first().textContent(), "Nộp bài");
+  assert(await check.isChecked());
   console.log("PASS IME composition and failed save retry");
   await title("Quay lại");
   await click("Trang chủ", l("aside"));

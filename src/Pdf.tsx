@@ -240,12 +240,18 @@ export default function Pdf({ doc, request, onPage, excerpt }) {
           min="1"
           max={pdf?.numPages}
           onKeyDown={(e) => {
-            if (e.key === "Enter") e.currentTarget.blur();
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.currentTarget.value = String(page);
+              e.currentTarget.blur();
+            } else if (e.key === "Enter") {
+              e.currentTarget.blur();
+            }
           }}
           onBlur={(e) => {
             const n = +e.target.value;
             e.target.value = String(page);
-            jump(n);
+            if (n !== page) jump(n);
           }}
         />{" "}
         / {pdf?.numPages || "…"}

@@ -358,16 +358,28 @@ function App() {
       {!list.some((y) => ["course", "note", "doc"].includes(y.type)) && (
         <div className="intro">
           <BookOpen />
-          <h2>Bắt đầu với môn học đầu tiên</h2>
+          <h2>Chưa có học phần nào</h2>
           <p>
-            Thêm tài liệu, ghi chú cạnh từng trang PDF và theo dõi việc cần làm.
+            Tạo học phần đầu tiên để quản lý tài liệu PDF, ghi chú song song và
+            lịch học tập trong một nơi.
           </p>
-          <button className="primary" onClick={() => newItem("course")}>
-            Thêm học phần
-          </button>
-          <button onClick={() => newItem("doc")}>Mở tài liệu</button>
+          <div className="line wrap">
+            <button className="primary" onClick={() => newItem("course")}>
+              <Plus />
+              Thêm học phần đầu tiên
+            </button>
+            <button onClick={() => newItem("doc")}>
+              <Upload />
+              Mở tài liệu
+            </button>
+            <button onClick={() => newItem("task")}>
+              <CheckSquare />
+              Thêm công việc
+            </button>
+          </div>
         </div>
       )}
+
       {!!recent.length && (
         <>
           <h2>Tiếp tục học</h2>
@@ -485,7 +497,27 @@ function App() {
               <span className="grow">Học phần</span>
               <span>Học kỳ</span>
             </div>
-            {cards(root ? courses : courses.filter((c) => c.parent === x.id))}
+            {!(root ? courses : courses.filter((c) => c.parent === x.id))
+              .length && (
+              <div className="intro">
+                <BookOpen />
+                <h2>
+                  {root
+                    ? "Chưa có học phần nào"
+                    : "Học kỳ này chưa có học phần"}
+                </h2>
+                <p>
+                  {root
+                    ? "Thêm học phần để sắp xếp tài liệu, ghi chú và thời khóa biểu theo từng môn."
+                    : "Tạo học phần mới hoặc chuyển học phần hiện có vào học kỳ này."}
+                </p>
+                <button className="primary" onClick={() => newItem("course")}>
+                  <Plus />
+                  Thêm học phần
+                </button>
+              </div>
+            )}
+
             {!courses.length && empty("Thêm học phần để bắt đầu.")}
             {root && (
               <details className="independent">

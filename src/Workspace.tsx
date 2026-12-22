@@ -13,9 +13,11 @@ import {
   Upload,
   Plus,
   Search,
+  SlidersHorizontal,
   ArrowDownAZ,
   Link,
   Folder,
+  X,
 } from "lucide-react";
 import {
   alive,
@@ -151,6 +153,21 @@ export function DocOptions({ x }) {
   );
 }
 
+const STUDY_STATES = [
+  "Chưa học",
+  "Đang học",
+  "Đã học",
+  "Cần ôn lại",
+  "Tham khảo",
+];
+const KIND_FILTERS = [
+  ["all", "Tất cả"],
+  ["folder", "Thư mục"],
+  ["pdf", "PDF"],
+  ["link", "Liên kết"],
+  ["other", "Tệp khác"],
+] as const;
+
 export function Files({
   x,
   notes,
@@ -168,8 +185,59 @@ export function Files({
   const [drag, setDrag] = useState(false),
     [busy, setBusy] = useState(false),
     [context, show] = useState(false),
-    [search, find] = useState(false);
+    [search, find] = useState(false),
+    [showFilters, setShowFilters] = useState(false),
+    [kindFilter, setKindFilter] = useState("all"),
+    [stateFilter, setStateFilter] = useState(""),
+    [tagFilter, setTagFilter] = useState("");
   const picker = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    setKindFilter("all");
+    setStateFilter("");
+    setTagFilter("");
+  }, [x?.id, notes]);
+  const availableTags = Array.from(
+    new Set([
+      ...items.flatMap((v) => v.tags || []),
+      ...(tagFilter ? [tagFilter] : []),
+    ]),
+  ).sort((a, b) => a.localeCompare(b, "vi"));
+  const filteredItems = items.filter((v) => {
+    if (!notes && kindFilter !== "all") {
+      if (kindFilter === "folder" && v.type !== "folder") return false;
+      if (
+        kindFilter === "pdf" &&
+        !(v.type === "doc" && v.mime === "application/pdf")
+      )
+        return false;
+      if (kindFilter === "link" && !(v.type === "doc" && v.mime === "link"))
+        return false;
+      if (
+        kindFilter === "other" &&
+        !(v.type === "doc" && v.mime !== "application/pdf" && v.mime !== "link")
+      )
+        return false;
+    }
+    if (
+      !notes &&
+      stateFilter &&
+      !(v.type === "doc" && (v.state || "Chưa học") === stateFilter)
+    )
+      return false;
+    if (tagFilter && !v.tags?.includes(tagFilter)) return false;
+    return true;
+  });
+  const activeFilterCount =
+    (!notes && kindFilter !== "all" ? 1 : 0) +
+    (!notes && stateFilter ? 1 : 0) +
+    (tagFilter ? 1 : 0);
+  const hasFilter = Boolean(q.trim()) || activeFilterCount > 0;
+  function clearFilters() {
+    query("");
+    setKindFilter("all");
+    setStateFilter("");
+    setTagFilter("");
+  }
   async function add(files: File[]) {
     if (!files.length || busy) return;
     setBusy(true);
@@ -298,12 +366,24 @@ export function Files({
         <div className="grow" />
         <button
           title="Tìm trong danh sách"
+          className={search || q ? "active" : ""}
           onClick={() => {
             find(!search);
             query("");
           }}
         >
           <Search />
+        </button>
+        <button
+          title="Lọc tài liệu"
+          aria-expanded={showFilters}
+          className={showFilters || activeFilterCount ? "active" : ""}
+          onClick={() => setShowFilters(!showFilters)}
+        >
+          <SlidersHorizontal />
+          {activeFilterCount > 0 && (
+            <span className="badge">{activeFilterCount}</span>
+          )}
         </button>
         <label className="chooser">
           <ArrowDownAZ />
@@ -318,16 +398,84 @@ export function Files({
           </select>
         </label>
       </div>
-      {search && (
-        <input
-          autoFocus
-          className="fileSearch"
-          placeholder="Tìm tên, nội dung, #thẻ…"
-          value={q}
-          onChange={(e) => query(e.target.value)}
-        />
+      {(search || q) && (
+        <div className="searchField line">
+          <input
+            autoFocus
+            className="fileSearch grow"
+            placeholder="Tìm tên, nội dung, #thẻ…"
+            value={q}
+            onChange={(e) => query(e.target.value)}
+          />
+          {q && (
+            <button
+              type="button"
+              title="Xóa từ khóa"
+              onClick={() => query("")}
+            >
+              <X />
+            </button>
+          )}
+        </div>
       )}
-      {items.map((v) => (
+      {(showFilters || activeFilterCount > 0) && (
+        <div className="filterBar stack">
+          {!notes && (
+            <div className="line wrap">
+              {KIND_FILTERS.map(([k, label]) => (
+                <button
+                  type="button"
+                  key={k}
+                  className={"chip " + (kindFilter === k ? "active" : "")}
+                  onClick={() => setKindFilter(k)}
+                >
+                  {label}
+                </button>
+              ))}
+              <select
+                aria-label="Lọc trạng thái học"
+                value={stateFilter}
+                onChange={(e) => setStateFilter(e.target.value)}
+              >
+                <option value="">Tất cả trạng thái</option>
+                {STUDY_STATES.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {availableTags.length > 0 && (
+            <div className="line wrap">
+              {availableTags.map((t) => (
+                <button
+                  type="button"
+                  key={t}
+                  className={"chip " + (tagFilter === t ? "active" : "")}
+                  onClick={() => setTagFilter(tagFilter === t ? "" : t)}
+                >
+                  #{t}
+                </button>
+              ))}
+            </div>
+          )}
+          {notes && !availableTags.length && (
+            <small className="muted">Chưa có thẻ để lọc ghi chú.</small>
+          )}
+        </div>
+      )}
+      {hasFilter && (
+        <div className="filterSummary line wrap">
+          <small className="grow">
+            Hiển thị {filteredItems.length} / {items.length} mục
+          </small>
+          <button type="button" onClick={clearFilters}>
+            Xóa bộ lọc
+          </button>
+        </div>
+      )}
+      {filteredItems.map((v) => (
         <div
           key={v.id}
           onKeyDown={(e) => {
@@ -338,8 +486,19 @@ export function Files({
           {line(v)}
         </div>
       ))}
-      {!items.length && (notes || q) && (
-        <p className="muted">{q ? "Không có kết quả." : "Chưa có ghi chú."}</p>
+      {!filteredItems.length && (notes || hasFilter) && (
+        <div className="filterEmpty">
+          <p className="muted">
+            {hasFilter
+              ? "Không có mục phù hợp với bộ lọc."
+              : "Chưa có ghi chú."}
+          </p>
+          {hasFilter && (
+            <button type="button" className="outline" onClick={clearFilters}>
+              Xóa bộ lọc
+            </button>
+          )}
+        </div>
       )}
       {!notes && (
         <button className="drop" onClick={() => newItem("doc")}>

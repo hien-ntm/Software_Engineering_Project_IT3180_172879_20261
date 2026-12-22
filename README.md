@@ -1,4 +1,4 @@
-# MiniNotion v3
+# MiniNotion 
 
 Ứng dụng học tập trên máy cá nhân, dành cho một người, một tab. Không cần đăng nhập. Máy chủ chỉ lắng nghe trên 127.0.0.1.
 

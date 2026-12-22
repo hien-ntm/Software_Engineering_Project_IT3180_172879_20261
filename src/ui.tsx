@@ -30,8 +30,10 @@ import {
   info,
   today,
   matches,
+  norm,
   course,
 } from "./store";
+import { findDuplicateDoc, makeUniqueFileName } from "./Workspace";
 
 export const week = [
   "CN",
@@ -92,11 +94,57 @@ export function Icon({ x }) {
     />
   );
 }
+const SEARCH_KINDS = [
+  ["all", "Tất cả"],
+  ["doc", "Tài liệu"],
+  ["note", "Ghi chú"],
+  ["folder", "Thư mục"],
+  ["course", "Học phần"],
+  ["task", "Công việc"],
+] as const;
+
 export function SearchBox({ close, go }) {
-  const [q, set] = useState("");
-  const found = rows.filter(
-    (x) => labels[x.type] && x.type !== "settings" && alive(x) && matches(x, q),
+  const [q, set] = useState(""),
+    [kind, setKind] = useState("all"),
+    [tag, setTag] = useState(""),
+    [activeIndex, setActiveIndex] = useState(0);
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [q, kind, tag]);
+  const pool = rows.filter(
+    (x) => labels[x.type] && x.type !== "settings" && alive(x),
   );
+  const tagCounts = new Map<string, number>();
+  for (const x of pool) {
+    for (const t of x.tags || []) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
+  }
+  const topTags = Array.from(tagCounts.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "vi"))
+    .slice(0, 8)
+    .map(([t]) => t);
+  const needle = norm(q.trim()).replace(/^#/, "");
+  const found = pool
+    .filter(
+      (x) =>
+        (kind === "all" || x.type === kind) &&
+        (!tag || x.tags?.includes(tag)) &&
+        matches(x, q),
+    )
+    .sort((a, b) => {
+      if (needle) {
+        const aTitle = norm(a.title || "").includes(needle) ? 1 : 0;
+        const bTitle = norm(b.title || "").includes(needle) ? 1 : 0;
+        if (aTitle !== bTitle) return bTitle - aTitle;
+      }
+      return (b.last || b.updated || 0) - (a.last || a.updated || 0);
+    });
+  const hasFilter = Boolean(q.trim()) || kind !== "all" || Boolean(tag);
+  const visible = found.slice(0, hasFilter ? 200 : 8);
+  const clearAll = () => {
+    set("");
+    setKind("all");
+    setTag("");
+  };
   return (
     <Modal title="Tìm kiếm" close={close}>
       <div className="field line">
@@ -107,23 +155,91 @@ export function SearchBox({ close, go }) {
           value={q}
           onChange={(e) => set(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && found.length) go(found[0]);
+            if (e.key === "ArrowDown" && visible.length) {
+              e.preventDefault();
+              setActiveIndex((i) => Math.min(visible.length - 1, i + 1));
+            } else if (e.key === "ArrowUp" && visible.length) {
+              e.preventDefault();
+              setActiveIndex((i) => Math.max(0, i - 1));
+            } else if (e.key === "Enter" && visible.length) {
+              e.preventDefault();
+              go(visible[activeIndex] || visible[0]);
+            }
           }}
         />
+        {q && (
+          <button
+            type="button"
+            title="Xóa từ khóa"
+            onClick={() => set("")}
+          >
+            <X />
+          </button>
+        )}
       </div>
-      <p>{q ? found.length + " kết quả" : "Gần đây"}</p>
-      {found.slice(0, q ? 200 : 8).map((x) => (
-        <button className="result" key={x.id} onClick={() => go(x)}>
+      <div className="searchFilters line wrap">
+        {SEARCH_KINDS.map(([k, label]) => (
+          <button
+            type="button"
+            key={k}
+            className={"chip " + (kind === k ? "active" : "")}
+            onClick={() => setKind(k)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {topTags.length > 0 && (
+        <div className="searchTags line wrap">
+          {topTags.map((t) => (
+            <button
+              type="button"
+              key={t}
+              className={"chip " + (tag === t ? "active" : "")}
+              onClick={() => setTag(tag === t ? "" : t)}
+            >
+              #{t}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="filterSummary line wrap">
+        <small className="grow">
+          {hasFilter ? found.length + " kết quả" : "Gần đây"}
+        </small>
+        {hasFilter && (
+          <button type="button" onClick={clearAll}>
+            Xóa bộ lọc
+          </button>
+        )}
+      </div>
+      {!found.length && (
+        <p className="muted">Không tìm thấy kết quả phù hợp.</p>
+      )}
+      {visible.map((x, idx) => (
+        <button
+          type="button"
+          className={"result " + (idx === activeIndex ? "active" : "")}
+          key={x.id}
+          onMouseEnter={() => setActiveIndex(idx)}
+          onClick={() => go(x)}
+        >
           <Icon x={x} />
           <div>
             {x.title || "Chưa đặt tên"}
             <small>
               {[
-                labels[x.type],
-                ...chain(x)
-                  .slice(0, -1)
-                  .map((t) => t.title),
-              ].join(" / ")}
+                [
+                  labels[x.type],
+                  ...chain(x)
+                    .slice(0, -1)
+                    .map((t) => t.title),
+                ].join(" / "),
+                x.type === "doc" ? x.state : null,
+                x.tags?.length ? x.tags.map((t) => "#" + t).join(" ") : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </small>
           </div>
         </button>
@@ -162,7 +278,10 @@ export function Form({ init, close, go, remove }) {
   });
   const [file, setFile] = useState<File>(init.file),
     [busy, lock] = useState(false),
-    [error, fail] = useState("");
+    [error, fail] = useState(""),
+    [duplicateMode, setDuplicateMode] = useState<"rename" | "replace">(
+      "rename",
+    );
   const change = (k, v) => {
     set((old) => ({ ...old, [k]: v }));
     fail("");
@@ -172,6 +291,17 @@ export function Form({ init, close, go, remove }) {
     (x) => parents[t]?.includes(x.type) && !chain(x).some((y) => y.id === f.id),
   );
   const tags = Array.from(new Set(list.flatMap((x) => x.tags || [])));
+  const candidateName = (f.title || file?.name || "").trim();
+  const duplicate =
+    t === "doc" && !existing && candidateName
+      ? findDuplicateDoc(candidateName, f.parent || "", list)
+      : undefined;
+  const suggestedName = duplicate
+    ? makeUniqueFileName(candidateName, f.parent || "", list)
+    : "";
+  useEffect(() => {
+    setDuplicateMode("rename");
+  }, [duplicate?.id]);
   function choose(file: File) {
     if (!file) return;
     setFile(file);
@@ -238,6 +368,33 @@ export function Form({ init, close, go, remove }) {
           Object.assign(data, info(f.url));
           data.title ||= new URL(f.url).hostname;
         } else throw Error("Hãy chọn tệp hoặc dán liên kết.");
+        if (duplicate) {
+          if (duplicateMode === "replace") {
+            const mergedTags = Array.from(
+              new Set([...(duplicate.tags || []), ...(data.tags || [])]),
+            );
+            const saved = patch(duplicate, {
+              url: data.url,
+              mime: data.mime,
+              embed: data.embed,
+              ...(file ? { filename: file.name } : {}),
+              page: 1,
+              offset: 0,
+              tags: mergedTags,
+            });
+            close();
+            toast("Đã thay thế tài liệu và giữ nguyên ghi chú");
+            go(saved);
+            return;
+          }
+          const uniqueName = makeUniqueFileName(
+            data.title || file?.name || "",
+            data.parent || "",
+            list,
+          );
+          data.title = uniqueName;
+          if (file) data.filename = uniqueName;
+        }
       }
       if (!data.title && !["settings", "note"].includes(t))
         throw Error("Vui lòng nhập tên.");
@@ -305,6 +462,30 @@ export function Form({ init, close, go, remove }) {
             "text",
             !["doc", "note"].includes(t),
           )}
+        {duplicate && (
+          <div className="dupNotice stack">
+            <small>
+              Đã có tài liệu <strong>&ldquo;{duplicate.title}&rdquo;</strong>{" "}
+              tại vị trí này.
+            </small>
+            <label>
+              Cách xử lý trùng tên
+              <select
+                value={duplicateMode}
+                onChange={(e) =>
+                  setDuplicateMode(e.target.value as "rename" | "replace")
+                }
+              >
+                <option value="rename">
+                  Đổi tên tự động thành &ldquo;{suggestedName}&rdquo;
+                </option>
+                <option value="replace">
+                  Thay thế tệp hiện có (giữ nguyên ghi chú liên kết)
+                </option>
+              </select>
+            </label>
+          </div>
+        )}
         {parents[t] && (
           <label>
             {t === "course"

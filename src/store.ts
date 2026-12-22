@@ -60,21 +60,26 @@ export function chain(x: Row) {
 }
 export const course = (x: Row) => chain(x).find((y) => y.type === "course");
 export const alive = (x: Row) => !chain(x).some((y) => y.deleted);
+
 export let rows: Row[] = [],
   status = "",
   message = "",
   rev = 0;
+
 let key = "",
-  timer,
-  messageTimer,
+  timer: ReturnType<typeof setTimeout> | undefined,
+  messageTimer: ReturnType<typeof setTimeout> | undefined,
   writing = false,
   conflict = false,
+  retryCount = 0,
   epoch = 0;
+
 const listeners = new Set<() => void>();
 function emit() {
   epoch++;
   listeners.forEach((fn) => fn());
 }
+
 export function useStore() {
   useSyncExternalStore(
     (fn) => {
@@ -84,6 +89,7 @@ export function useStore() {
     () => epoch,
   );
 }
+
 export function toast(text: string) {
   message = text;
   emit();
@@ -93,23 +99,62 @@ export function toast(text: string) {
     emit();
   }, 4000);
 }
+
 let dirty = new Set<string>();
+
+function readDraft(storageKey: string): { rev: number; rows: Row[] } | null {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      typeof parsed.rev === "number" &&
+      Array.isArray(parsed.rows)
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch (err) {
+    console.warn("[store] Lỗi đọc bản nháp từ localStorage:", err);
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {}
+    return null;
+  }
+}
+
 export async function load() {
-  const s = await (await fetch("/api/state")).json();
+  const res = await fetch("/api/state");
+  if (!res.ok) {
+    throw Error("Không tải được dữ liệu từ máy chủ (" + res.status + ").");
+  }
+  const s = await res.json();
   rev = s.rev;
   rows = s.rows;
   key = "mini-draft:" + s.id;
-  const draft = JSON.parse(localStorage.getItem(key) || "null");
+  conflict = false;
+  retryCount = 0;
+
+  const draft = readDraft(key);
   if (draft?.rev === rev) {
     commit(draft.rows);
     toast("Đã mở lại bản nháp");
   } else if (draft) {
-    localStorage.setItem(key + ":backup:" + Date.now(), JSON.stringify(draft));
-    localStorage.removeItem(key);
-    toast("Có bản nháp khác phiên bản. Đã giữ bản sao trong trình duyệt.");
+    try {
+      localStorage.setItem(key + ":backup:" + Date.now(), JSON.stringify(draft));
+      localStorage.removeItem(key);
+      toast("Có bản nháp khác phiên bản. Đã giữ bản sao trong trình duyệt.");
+    } catch {
+      toast("Có bản nháp khác phiên bản nhưng không đủ chỗ lưu bản sao.");
+    }
   }
+  emit();
 }
+
 function snapshot() {
+  if (!key) return;
   try {
     if (dirty.size)
       localStorage.setItem(
@@ -121,6 +166,7 @@ function snapshot() {
     status = "Không đủ chỗ cho bản nháp";
   }
 }
+
 export async function flush() {
   clearTimeout(timer);
   timer = undefined;
@@ -136,36 +182,51 @@ export async function flush() {
     });
     if (res.status === 409) {
       conflict = true;
-      throw Error();
+      throw Error("Xung đột giữa các tab · giữ tab này để sao chép");
     }
-    if (!res.ok) throw Error();
+    if (!res.ok) {
+      let detail = "";
+      try {
+        const body = await res.json();
+        if (body?.error) detail = body.error;
+      } catch {}
+      throw Error(detail || "Lỗi máy chủ (" + res.status + ")");
+    }
     rev = (await res.json()).rev;
+    retryCount = 0;
     sent.forEach((x) => {
       if (byId(x.id) === x) dirty.delete(x.id);
     });
     status = dirty.size ? "Đang lưu…" : "";
     snapshot();
-  } catch {
+  } catch (err: any) {
+    retryCount++;
+    snapshot();
     status = conflict
       ? "Xung đột giữa các tab · giữ tab này để sao chép"
-      : "Chưa lưu · thử lại";
+      : `Chưa lưu · thử lại (${err?.message || "mất kết nối"})`;
   } finally {
     writing = false;
     emit();
-    if (dirty.size && !conflict)
-      timer = setTimeout(flush, status.startsWith("Chưa") ? 3000 : 100);
+    if (dirty.size && !conflict) {
+      const delay = status.startsWith("Chưa")
+        ? Math.min(15000, 2000 * Math.pow(2, retryCount - 1))
+        : 100;
+      timer = setTimeout(flush, delay);
+    }
   }
 }
+
 export function commit(items: Row[]) {
   const changed = new Set(items.map((x) => x.id));
   rows = [...items, ...rows.filter((x) => !changed.has(x.id))];
   items.forEach((x) => dirty.add(x.id));
   if (!conflict) status = "Đang lưu…";
   snapshot();
-  // Keep the first scheduled write even if scrolling generates more updates.
   if (!timer) timer = setTimeout(flush, 420);
   emit();
 }
+
 export function put(data: Partial<Row>) {
   const x = {
     id: crypto.randomUUID(),
@@ -179,18 +240,29 @@ export function put(data: Partial<Row>) {
   commit([x]);
   return x;
 }
+
 export function patch(x: Row, changes: Partial<Row>) {
   return put({ id: x.id, ...changes });
 }
+
 window.addEventListener("beforeunload", (e) => {
   if (dirty.size) {
     e.preventDefault();
     e.returnValue = true;
   }
 });
+
+window.addEventListener("online", () => {
+  if (dirty.size && !conflict) {
+    retryCount = 0;
+    flush();
+  }
+});
+
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) flush();
 });
+
 export async function upload(file: File, mode = "doc") {
   if (file.size > 150 * 1024 * 1024) throw Error("Tệp lớn hơn 150 MB");
   const fd = new FormData();
@@ -200,6 +272,7 @@ export async function upload(file: File, mode = "doc") {
     throw Error("Không tải được tệp. Kiểm tra định dạng và dung lượng.");
   return await res.json();
 }
+
 export function info(link: string) {
   const url = new URL(link);
   if (!["https:", "http:"].includes(url.protocol))
@@ -226,6 +299,7 @@ export function info(link: string) {
     embed,
   };
 }
+
 export function matches(x: Row, q: string) {
   return norm(
     [x.title, x.tags, x.code, x.room, x.desc, plain(x.body)].join(" "),
